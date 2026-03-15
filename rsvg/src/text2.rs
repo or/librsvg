@@ -4,7 +4,7 @@ use markup5ever::{expanded_name, local_name, ns};
 use pango::IsAttribute;
 use rctree::NodeEdge;
 
-use crate::element::{Element, ElementData, ElementTrait, set_attribute};
+use crate::element::{set_attribute, Element, ElementData, ElementTrait};
 use crate::error::ParseError;
 use crate::layout::FontProperties;
 use crate::length::{Horizontal, Length, NormalizeParams, Vertical};
@@ -44,7 +44,7 @@ type OptionalRotateList = Option<CommaSeparatedList<f64, 1, 4096>>;
 ///
 /// <https://svgwg.org/svg2-draft/text.html#LengthAdjustProperty>
 #[derive(Debug, Default, Copy, Clone, PartialEq)]
-enum LengthAdjust {
+pub(crate) enum LengthAdjust {
     #[default]
     Spacing,
     SpacingAndGlyphs,

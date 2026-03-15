@@ -1,5 +1,6 @@
 //! Text elements: `text`, `tspan`, `tref`, `textPath`.
 
+use cssparser::Parser;
 use markup5ever::{expanded_name, local_name, ns, QualName};
 use pango::prelude::FontExt;
 use pango::IsAttribute;
@@ -18,7 +19,6 @@ use crate::layout::{
 use crate::length::*;
 use crate::node::{CascadedValues, Node, NodeBorrow};
 use crate::paint_server::PaintSource;
-use crate::parsers::{CommaSeparatedList, Parse, ParseValue};
 use crate::path_arc_length::ArcLengthParameterizer;
 use crate::properties::{
     ComputedValues, Direction, DominantBaseline, FontStretch, FontStyle, FontVariant, FontWeight,
@@ -29,6 +29,10 @@ use crate::rsvg_log;
 use crate::session::Session;
 use crate::space::{xml_space_normalize, NormalizeDefault, XmlSpaceNormalize};
 use crate::xml::Attributes;
+use crate::{
+    parse_identifiers,
+    parsers::{CommaSeparatedList, Parse, ParseValue},
+};
 
 /// The state of a text layout operation.
 struct LayoutContext {
@@ -567,6 +571,7 @@ impl PositionedSpan {
                     .map(|(param, start_offset)| TextPathData {
                         parameterizer: param,
                         start_offset,
+                        text_anchor: self.values.text_anchor(),
                     })
             } else {
                 None
@@ -1192,6 +1197,30 @@ impl ElementTrait for TSpan {
     }
 }
 
+/// The `method` attribute of `<textPath>`.
+///
+/// SVG2: <https://www.w3.org/TR/SVG2/text.html#TextPathMethodAttribute>
+#[derive(Debug, Default, Copy, Clone, PartialEq)]
+enum TextPathMethod {
+    /// Each glyph is individually translated and rotated to be tangent to the
+    /// path at its midpoint.  This is the default and what librsvg implements.
+    #[default]
+    Align,
+    /// Glyphs are additionally stretched or compressed to fit the path.
+    /// Not yet implemented; parsed and accepted for forward-compatibility.
+    Stretch,
+}
+
+impl Parse for TextPathMethod {
+    fn parse<'i>(parser: &mut Parser<'i, '_>) -> Result<Self, ParseError<'i>> {
+        Ok(parse_identifiers!(
+            parser,
+            "align"   => TextPathMethod::Align,
+            "stretch" => TextPathMethod::Stretch,
+        )?)
+    }
+}
+
 /// The `<textPath>` element renders text glyphs along an SVG path.
 ///
 /// SVG2: <https://www.w3.org/TR/SVG2/text.html#TextPathElement>
@@ -1199,10 +1228,18 @@ impl ElementTrait for TSpan {
 pub struct TextPath {
     /// Reference to the path element (via `href` or `xlink:href`).
     link: Option<NodeId>,
-    /// Where along the path text begins, as an absolute length in user units.
-    /// Parsed from the `startOffset` attribute (length or percentage of path length).
-    /// We store a raw `Length<Horizontal>` and resolve it later against the path length.
+    /// Where along the path text begins.
+    /// Parsed from `startOffset` (a length or percentage of path length).
     start_offset: Length<Horizontal>,
+    /// Glyph placement method along the path (`align` or `stretch`).
+    /// We implement `align`; `stretch` is parsed but treated as `align`.
+    method: TextPathMethod,
+    /// How the text is stretched to fit `textLength`, if specified on the
+    /// parent `<text>` element.  Parsed here for forward-compatibility because
+    /// some SVGs place it on `<textPath>` even though the SVG2 spec puts it on
+    /// `<text>` and `<tspan>`.
+    #[allow(dead_code)]
+    length_adjust: crate::text2::LengthAdjust,
 }
 
 impl TextPath {
@@ -1254,8 +1291,10 @@ impl TextPath {
         let total_len = param.total_length();
 
         // `startOffset` can be a length (user units) or a percentage of the path length.
+        // cssparser stores percentage values as fractions (50% → 0.5), so we multiply
+        // directly by the path length without an extra /100.
         let start_offset = match self.start_offset.unit {
-            LengthUnit::Percent => total_len * self.start_offset.length / 100.0,
+            LengthUnit::Percent => total_len * self.start_offset.length,
             _ => self.start_offset.to_user(params),
         };
 
@@ -1312,6 +1351,12 @@ impl ElementTrait for TextPath {
                 }
                 expanded_name!("", "startOffset") => {
                     set_attribute(&mut self.start_offset, attr.parse(value), session)
+                }
+                expanded_name!("", "method") => {
+                    set_attribute(&mut self.method, attr.parse(value), session)
+                }
+                expanded_name!("", "lengthAdjust") => {
+                    set_attribute(&mut self.length_adjust, attr.parse(value), session)
                 }
                 _ => (),
             }

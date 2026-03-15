@@ -213,3 +213,31 @@ test_compare_render_output!(
   <rect x="50" y="10" width="100" height="50" fill="black"/>
 </svg>"##,
 );
+
+// textPath with text-anchor="middle" and startOffset="50%":
+// With a 400px path and 2 Ahem glyphs (each 50px wide, total 100px),
+// startOffset=50% puts the anchor at x=250.  text-anchor="middle" shifts
+// the text left by half the total width (50px), so glyphs span x=200..300.
+test_compare_render_output!(
+    textpath_anchor_middle_start_offset_50pct,
+    400,
+    100,
+    br##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="400" height="100">
+  <defs>
+    <path id="hline" d="M 50,50 L 450,50"/>
+  </defs>
+  <text style="font: 50px Ahem; text-anchor: middle;" fill="black">
+    <textPath xlink:href="#hline" startOffset="50%">ab</textPath>
+  </text>
+</svg>"##,
+    br##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100">
+  <!-- path is 400px (x=50..450), midpoint at x=250.
+       2 glyphs * 50px = 100px wide, centred on 250 => x=200..300.
+       Ahem ascent=40, descent=10 => y=10..60. -->
+  <rect x="200" y="10" width="100" height="50" fill="black"/>
+</svg>"##,
+);

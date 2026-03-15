@@ -1622,7 +1622,33 @@ impl DrawingCtx {
         viewport: &Viewport,
     ) -> DrawResult {
         let pango_scale = f64::from(pango::SCALE);
-        let mut arc_pos = tp.start_offset;
+
+        // Compute the total advance width of this span's layout in user units.
+        // This is used to apply the text-anchor offset along the arc.
+        let total_advance = {
+            let mut w = 0.0_f64;
+            let mut tmp = span.layout.iter();
+            loop {
+                let (_, logical) = tmp.cluster_extents();
+                w += f64::from(logical.width()) / pango_scale;
+                if !tmp.next_cluster() {
+                    break;
+                }
+            }
+            w
+        };
+
+        // Apply the text-anchor offset to the arc start position.
+        // text-anchor="start"  → no offset
+        // text-anchor="middle" → start half the text width earlier on the arc
+        // text-anchor="end"    → start a full text width earlier on the arc
+        use crate::properties::TextAnchor;
+        let anchor_arc_offset = match tp.text_anchor {
+            TextAnchor::Start => 0.0,
+            TextAnchor::Middle => -total_advance / 2.0,
+            TextAnchor::End => -total_advance,
+        };
+        let mut arc_pos = tp.start_offset + anchor_arc_offset;
         let bbox = viewport.empty_bbox();
 
         // Build the full span's Cairo path with the baseline at y=0.

@@ -152,8 +152,11 @@ pub struct Image {
 pub struct TextPathData {
     /// The arc-length parameterizer for the referenced path.
     pub parameterizer: crate::path_arc_length::ArcLengthParameterizer,
-    /// Where along the path (in user units) this span's text begins.
+    /// Where along the path (in user units) this span's text begins (from `startOffset`).
     pub start_offset: f64,
+    /// The `text-anchor` property from the span's computed values, used to shift
+    /// the arc start position for middle/end alignment.
+    pub text_anchor: crate::properties::TextAnchor,
 }
 
 /// A single text span in user-space coordinates.
