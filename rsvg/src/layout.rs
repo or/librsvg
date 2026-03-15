@@ -148,6 +148,14 @@ pub struct Image {
     pub image_rendering: ImageRendering,
 }
 
+/// Arc-length path data attached to a [`TextSpan`] when the span is inside a `<textPath>`.
+pub struct TextPathData {
+    /// The arc-length parameterizer for the referenced path.
+    pub parameterizer: crate::path_arc_length::ArcLengthParameterizer,
+    /// Where along the path (in user units) this span's text begins.
+    pub start_offset: f64,
+}
+
 /// A single text span in user-space coordinates.
 pub struct TextSpan {
     pub layout: pango::Layout,
@@ -162,6 +170,8 @@ pub struct TextSpan {
     pub fill_paint: UserSpacePaintSource,
     pub text_rendering: TextRendering,
     pub link_target: Option<String>,
+    /// If `Some`, this span should be rendered along the arc-length path.
+    pub text_path: Option<TextPathData>,
 }
 
 /// Fully laid-out text in user-space coordinates.

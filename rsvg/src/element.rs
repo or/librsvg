@@ -1,6 +1,6 @@
 //! SVG Elements.
 
-use markup5ever::{QualName, expanded_name, local_name, ns};
+use markup5ever::{expanded_name, local_name, ns, QualName};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::OnceLock;
@@ -14,7 +14,6 @@ use crate::drawing_ctx::{DrawingCtx, Viewport};
 use crate::error::*;
 use crate::filter::Filter;
 use crate::filters::{
-    FilterEffect,
     blend::FeBlend,
     color_matrix::FeColorMatrix,
     component_transfer::{FeComponentTransfer, FeFuncA, FeFuncB, FeFuncG, FeFuncR},
@@ -31,6 +30,7 @@ use crate::filters::{
     offset::FeOffset,
     tile::FeTile,
     turbulence::FeTurbulence,
+    FilterEffect,
 };
 use crate::gradient::{LinearGradient, RadialGradient, Stop};
 use crate::image::Image;
@@ -44,7 +44,7 @@ use crate::session::Session;
 use crate::shapes::{Circle, Ellipse, Line, Path, Polygon, Polyline, Rect};
 use crate::structure::{ClipPath, Group, Link, Mask, NonRendering, Svg, Switch, Symbol, Use};
 use crate::style::Style;
-use crate::text::{TRef, TSpan, Text};
+use crate::text::{TRef, TSpan, Text, TextPath};
 use crate::text2::Text2;
 use crate::xml::Attributes;
 
@@ -166,6 +166,7 @@ pub enum ElementData {
     Symbol(Box<Symbol>),
     Text(Box<Text>),
     Text2(Box<Text2>),
+    TextPath(Box<TextPath>),
     TRef(Box<TRef>),
     TSpan(Box<TSpan>),
     Use(Box<Use>),
@@ -284,7 +285,7 @@ fn get_element_creators() -> &'static HashMap<&'static str, (ElementDataCreateFn
             ("symbol",              create_symbol,                Default),
             ("text",                create_text,                  Default),
             ("text2",               create_text2,                 Default),
-            /* ("textPath",         ), */
+            ("textPath",               create_text_path,             Default),
             /* ("title",            ), */
             ("tref",                create_tref,                  Default),
             ("tspan",               create_tspan,                 Default),
@@ -566,7 +567,8 @@ impl ElementData {
             Switch(d) =>               &**d,
             Symbol(d) =>               &**d,
             Text(d) =>                 &**d,
-            Text2(d) =>                 &**d,
+            Text2(d) =>                &**d,
+            TextPath(d) =>             &**d,
             TRef(d) =>                 &**d,
             TSpan(d) =>                &**d,
             Use(d) =>                  &**d,
@@ -639,7 +641,8 @@ impl ElementData {
             Switch(d) =>               &**d,
             Symbol(d) =>               &**d,
             Text(d) =>                 &**d,
-            Text2(d) =>                 &**d,
+            Text2(d) =>                &**d,
+            TextPath(d) =>             &**d,
             TRef(d) =>                 &**d,
             TSpan(d) =>                &**d,
             Use(d) =>                  &**d,
@@ -741,6 +744,7 @@ mod creators {
     e!(create_symbol,                   Symbol);
     e!(create_text,                     Text);
     e!(create_text2,                    Text2);
+    e!(create_text_path,                TextPath);
     e!(create_tref,                     TRef);
     e!(create_tspan,                    TSpan);
     e!(create_use,                      Use);

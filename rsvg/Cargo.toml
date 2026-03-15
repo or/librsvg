@@ -29,18 +29,18 @@ harfbuzz = "2.0"
 libxml2 = { name = "libxml-2.0", fallback-names = ["libxml2"], version = "2.9" }
 pangocairo = "1.50"
 
-[package.metadata.system-deps.'cfg(any(target_os = "macos", target_os = "windows"))']
+[package.metadata.system-deps.'cfg(target_os = "windows")']
 fontconfig = { version = "1.7", optional = true }
 pangoft2 = { version = "1.50", optional = true }
 
-[package.metadata.system-deps.'cfg(all(not(target_os = "macos"), not(target_os = "windows")))']
+[package.metadata.system-deps.'cfg(not(target_os = "windows"))']
 fontconfig = { version = "1.7" }
 pangoft2 = { version = "1.50" }
 
 [features]
 avif = ["image/avif-native"]
 capi = []
-test-utils = ["yeslogic-fontconfig-sys"]
+test-utils = []
 
 [lib]
 name = "rsvg"
@@ -79,8 +79,8 @@ tinyvec = { workspace = true, features = ["alloc", "rustc_1_55"] }
 url.workspace = true
 xml5ever.workspace = true
 
-[target.'cfg(all(not(target_os = "macos"), not(target_os = "windows")))'.dependencies]
-yeslogic-fontconfig-sys = { workspace = true, optional = true }
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+yeslogic-fontconfig-sys.workspace = true
 
 [dev-dependencies]
 chrono = { workspace = true, features = ["clock", "std"] }

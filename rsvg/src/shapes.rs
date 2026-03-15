@@ -6,17 +6,17 @@ use markup5ever::{expanded_name, local_name, ns};
 use std::ops::Deref;
 use std::rc::Rc;
 
-use crate::cairo_path::{ValidatedPath, validate_path};
+use crate::cairo_path::{validate_path, ValidatedPath};
 use crate::document::AcquiredNodes;
 use crate::drawing_ctx::{DrawingCtx, Viewport};
-use crate::element::{DrawResult, ElementTrait, set_attribute};
+use crate::element::{set_attribute, DrawResult, ElementTrait};
 use crate::error::*;
 use crate::iri::Iri;
 use crate::is_element_of_type;
 use crate::layout::{Layer, LayerKind, Marker, Shape, StackingContext, Stroke};
 use crate::length::*;
 use crate::node::{CascadedValues, Node, NodeBorrow};
-use crate::parsers::{Parse, ParseValue, optional_comma};
+use crate::parsers::{optional_comma, Parse, ParseValue};
 use crate::path_builder::{LargeArc, Path as SvgPath, PathBuilder, Sweep};
 use crate::properties::ComputedValues;
 use crate::rsvg_log;
@@ -305,6 +305,13 @@ impl ElementTrait for Path {
     impl_draw!();
 }
 
+impl Path {
+    /// Returns the path data for this element (used by `<textPath>`).
+    pub fn normalized_path(&self, _params: &NormalizeParams) -> Rc<SvgPath> {
+        self.path.clone()
+    }
+}
+
 impl BasicShape for Path {
     fn make_shape(&self, _params: &NormalizeParams, _values: &ComputedValues) -> ShapeDef {
         ShapeDef::new(self.path.clone(), Markers::Yes)
@@ -387,6 +394,13 @@ impl ElementTrait for Polygon {
     impl_draw!();
 }
 
+impl Polygon {
+    /// Returns the path data for this element (used by `<textPath>`).
+    pub fn normalized_path(&self, _params: &NormalizeParams) -> Rc<SvgPath> {
+        Rc::new(make_poly(&self.points, true))
+    }
+}
+
 impl BasicShape for Polygon {
     fn make_shape(&self, _params: &NormalizeParams, _values: &ComputedValues) -> ShapeDef {
         ShapeDef::new(Rc::new(make_poly(&self.points, true)), Markers::Yes)
@@ -408,6 +422,13 @@ impl ElementTrait for Polyline {
     }
 
     impl_draw!();
+}
+
+impl Polyline {
+    /// Returns the path data for this element (used by `<textPath>`).
+    pub fn normalized_path(&self, _params: &NormalizeParams) -> Rc<SvgPath> {
+        Rc::new(make_poly(&self.points, false))
+    }
 }
 
 impl BasicShape for Polyline {
@@ -438,6 +459,16 @@ impl ElementTrait for Line {
     }
 
     impl_draw!();
+}
+
+impl Line {
+    /// Returns the path data for this element (used by `<textPath>`).
+    pub fn normalized_path(&self, params: &NormalizeParams) -> Rc<SvgPath> {
+        let mut builder = PathBuilder::default();
+        builder.move_to(self.x1.to_user(params), self.y1.to_user(params));
+        builder.line_to(self.x2.to_user(params), self.y2.to_user(params));
+        Rc::new(builder.into_path())
+    }
 }
 
 impl BasicShape for Line {

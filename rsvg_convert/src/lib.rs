@@ -5,10 +5,10 @@
 use clap::crate_version;
 use clap_complete::Shell;
 
-use rsvg::LengthUnit;
 use rsvg::rsvg_convert_only::{
     CssLength, Horizontal, Normalize, Parse, Signed, Unsigned, Validate, Vertical,
 };
+use rsvg::LengthUnit;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -257,6 +257,21 @@ pub fn build_cli() -> clap::Command {
                 .help("Do not keep image data")
                 .conflicts_with("keep_image_data")
                 .action(clap::ArgAction::SetTrue),
+        )
+        .arg(
+            clap::Arg::new("skip_system_fonts")
+                .long("skip-system-fonts")
+                .help("Do not load fonts from the system font directories")
+                .action(clap::ArgAction::SetTrue),
+        )
+        .arg(
+            clap::Arg::new("fonts_dirs")
+                .long("use-fonts-dir")
+                .num_args(1)
+                .value_parser(clap::value_parser!(PathBuf))
+                .value_name("path")
+                .help("Load fonts from this directory (may be specified multiple times)")
+                .action(clap::ArgAction::Append),
         )
         .arg(
             clap::Arg::new("testing")

@@ -533,6 +533,22 @@ CONTROLLING THE RENDERED APPEARANCE
    The default is to use the language specified by environment
    variables; see the section "ENVIRONMENT VARIABLES" below.
 
+``--skip-system-fonts``
+   Do not load fonts from the system font directories.
+   Only fonts explicitly provided via ``--use-fonts-dir`` will be
+   available during rendering.
+   This is useful for reproducible output in hermetic build environments
+   where the set of system fonts may vary between machines.
+   On platforms without fontconfig (macOS, Windows), this option has no
+   effect.
+
+``--use-fonts-dir`` *path*
+   Load fonts from the specified directory before rendering.
+   This option may be specified multiple times to add several font
+   directories.
+   On platforms without fontconfig (macOS, Windows), this option has no
+   effect.
+
 
 OPTIONS SPECIFIC TO PDF/PS/EPS OUTPUT
 -------------------------------------

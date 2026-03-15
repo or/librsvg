@@ -21,8 +21,8 @@ use cssparser::match_ignore_ascii_case;
 
 use librsvg_c::{handle::PathOrUrl, sizing::LegacySize};
 use rsvg::rsvg_convert_only::{
-    AspectRatio, Color, CssLength, Dpi, Horizontal, Length, Normalize, NormalizeParams, Parse,
-    Rect, ULength, Validate, Vertical, ViewBox, set_source_color_on_cairo,
+    set_source_color_on_cairo, setup_font_map, AspectRatio, Color, CssLength, Dpi, Horizontal,
+    Length, Normalize, NormalizeParams, Parse, Rect, ULength, Validate, Vertical, ViewBox,
 };
 use rsvg::{AcceptLanguage, CairoRenderer, Language, LengthUnit, Loader, RenderingError};
 
@@ -526,10 +526,17 @@ struct Converter {
     pub input: Vec<Input>,
     pub output: Output,
     pub testing: bool,
+    pub skip_system_fonts: bool,
+    pub fonts_dirs: Vec<PathBuf>,
 }
 
 impl Converter {
     pub fn convert(self) -> Result<(), Error> {
+        let fonts_dirs_refs: Vec<&std::path::Path> =
+            self.fonts_dirs.iter().map(|p| p.as_path()).collect();
+        setup_font_map(self.skip_system_fonts, &fonts_dirs_refs)
+            .map_err(|e| Error(e.to_string()))?;
+
         let stylesheet = match self.stylesheet {
             Some(ref p) => std::fs::read_to_string(p)
                 .map(Some)
@@ -997,6 +1004,11 @@ fn parse_args() -> Result<Converter, Error> {
         Some(path) => Output::Path(path.clone()),
     };
 
+    let fonts_dirs: Vec<PathBuf> = matches
+        .get_many::<PathBuf>("fonts_dirs")
+        .map(|v| v.cloned().collect())
+        .unwrap_or_default();
+
     Ok(Converter {
         dpi_x,
         dpi_y,
@@ -1020,6 +1032,8 @@ fn parse_args() -> Result<Converter, Error> {
         input,
         output,
         testing: matches.get_flag("testing"),
+        skip_system_fonts: matches.get_flag("skip_system_fonts"),
+        fonts_dirs,
     })
 }
 

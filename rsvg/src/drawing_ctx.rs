@@ -12,7 +12,7 @@ use std::{borrow::Cow, sync::OnceLock};
 use crate::accept_language::UserLanguage;
 use crate::bbox::BoundingBox;
 use crate::cairo_path::CairoPath;
-use crate::color::{Color, color_to_rgba};
+use crate::color::{color_to_rgba, Color};
 use crate::coord_units::CoordUnits;
 use crate::document::{AcquiredNodes, NodeId, RenderingOptions};
 use crate::dpi::Dpi;
@@ -22,8 +22,8 @@ use crate::filters::{self, FilterPlan, FilterSpec, InputRequirements};
 use crate::float_eq_cairo::ApproxEqCairo;
 use crate::gradient::{GradientVariant, SpreadMethod, UserSpaceGradient};
 use crate::layout::{
-    Filter, Group, Image, Layer, LayerKind, LayoutViewport, Shape, StackingContext, Stroke, Text,
-    TextSpan,
+    self, Filter, Group, Image, Layer, LayerKind, LayoutViewport, Shape, StackingContext, Stroke,
+    Text, TextSpan,
 };
 use crate::length::*;
 use crate::limits;
@@ -35,7 +35,7 @@ use crate::properties::{
     ClipRule, ComputedValues, FillRule, ImageRendering, MaskType, MixBlendMode, Opacity,
     PaintTarget, ShapeRendering, StrokeLinecap, StrokeLinejoin, TextRendering,
 };
-use crate::rect::{IRect, Rect, rect_to_transform};
+use crate::rect::{rect_to_transform, IRect, Rect};
 use crate::rsvg_log;
 use crate::session::Session;
 use crate::surface_utils::shared_surface::{
@@ -1612,6 +1612,110 @@ impl DrawingCtx {
         */
     }
 
+    /// Renders a text span glyph-by-glyph along an arc-length path.
+    fn draw_text_span_on_path(
+        &mut self,
+        span: &TextSpan,
+        tp: &layout::TextPathData,
+        acquired_nodes: &mut AcquiredNodes<'_>,
+        clipping: bool,
+        viewport: &Viewport,
+    ) -> DrawResult {
+        let pango_scale = f64::from(pango::SCALE);
+        let mut arc_pos = tp.start_offset;
+        let bbox = viewport.empty_bbox();
+
+        // Build the full span's Cairo path with the baseline at y=0.
+        // pango_layout_to_cairo_path puts the layout top-left at (x,y), so we
+        // pass y = -baseline so that the baseline lands at y=0.
+        let baseline = f64::from(span.layout.baseline()) / pango_scale;
+        let full_path = pango_layout_to_cairo_path(0.0, -baseline, &span.layout, span.gravity)?;
+        if full_path.is_empty() {
+            return Ok(bbox);
+        }
+
+        self.cr
+            .set_antialias(cairo::Antialias::from(span.text_rendering));
+        setup_cr_for_stroke(&self.cr, &span.stroke);
+
+        let mut iter = span.layout.iter();
+        loop {
+            let (_, logical) = iter.cluster_extents();
+            let cluster_x = f64::from(logical.x()) / pango_scale;
+            let cluster_width = f64::from(logical.width()) / pango_scale;
+            let half_width = cluster_width / 2.0;
+
+            // Clusters with zero width (e.g. combining marks) are skipped.
+            if cluster_width > 0.0 {
+                let cluster_mid = arc_pos + half_width;
+
+                if let Some((px, py, angle)) = tp.parameterizer.point_and_angle_at(cluster_mid) {
+                    self.cr
+                        .save()
+                        .map_err(|e| Box::new(InternalRenderingError::from(e)))?;
+
+                    // Translate to path point, rotate by tangent angle, then nudge
+                    // left by half the cluster width so the cluster is centered on
+                    // the path point.  The glyph baseline is already at y=0 in the
+                    // path built above, so no further y-offset is needed.
+                    self.cr.set_matrix(viewport.transform.into());
+                    self.cr.translate(px, py);
+                    self.cr.rotate(angle);
+                    self.cr.translate(-half_width - cluster_x, 0.0);
+
+                    // Clip to this cluster's x range so neighbouring glyphs don't bleed.
+                    self.cr
+                        .rectangle(cluster_x, -10000.0, cluster_width, 20000.0);
+                    self.cr.clip();
+
+                    if !clipping && span.is_visible {
+                        for &target in &span.paint_order.targets {
+                            match target {
+                                PaintTarget::Fill => {
+                                    let had = self.set_paint_source(
+                                        &span.fill_paint,
+                                        acquired_nodes,
+                                        viewport,
+                                    )?;
+                                    if had {
+                                        full_path.to_cairo_context(&self.cr)?;
+                                        self.cr.fill()?;
+                                        self.cr.new_path();
+                                    }
+                                }
+                                PaintTarget::Stroke => {
+                                    let had = self.set_paint_source(
+                                        &span.stroke_paint,
+                                        acquired_nodes,
+                                        viewport,
+                                    )?;
+                                    if had {
+                                        full_path.to_cairo_context(&self.cr)?;
+                                        self.cr.stroke()?;
+                                        self.cr.new_path();
+                                    }
+                                }
+                                PaintTarget::Markers => {}
+                            }
+                        }
+                    }
+
+                    self.cr
+                        .restore()
+                        .map_err(|e| Box::new(InternalRenderingError::from(e)))?;
+                }
+                // Advance arc position by the cluster's full advance.
+                arc_pos += cluster_width;
+            }
+
+            if !iter.next_cluster() {
+                break;
+            }
+        }
+
+        Ok(bbox)
+    }
+
     fn draw_text_span(
         &mut self,
         span: &TextSpan,
@@ -1619,6 +1723,11 @@ impl DrawingCtx {
         clipping: bool,
         viewport: &Viewport,
     ) -> DrawResult {
+        // If this span has textPath data, render each glyph cluster along the path.
+        if let Some(ref tp) = span.text_path {
+            return self.draw_text_span_on_path(span, tp, acquired_nodes, clipping, viewport);
+        }
+
         let path = pango_layout_to_cairo_path(span.x, span.y, &span.layout, span.gravity)?;
         if path.is_empty() {
             // Empty strings, or only-whitespace text, get turned into empty paths.

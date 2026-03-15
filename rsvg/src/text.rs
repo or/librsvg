@@ -1,21 +1,25 @@
-//! Text elements: `text`, `tspan`, `tref`.
+//! Text elements: `text`, `tspan`, `tref`, `textPath`.
 
-use markup5ever::{QualName, expanded_name, local_name, ns};
-use pango::IsAttribute;
+use markup5ever::{expanded_name, local_name, ns, QualName};
 use pango::prelude::FontExt;
+use pango::IsAttribute;
 use std::cell::RefCell;
 use std::convert::TryFrom;
 use std::rc::Rc;
 
 use crate::document::{AcquiredNodes, NodeId};
-use crate::drawing_ctx::{DrawingCtx, FontOptions, Viewport, create_pango_context};
-use crate::element::{DrawResult, ElementData, ElementTrait, set_attribute};
+use crate::drawing_ctx::{create_pango_context, DrawingCtx, FontOptions, Viewport};
+use crate::element::{set_attribute, DrawResult, ElementData, ElementTrait};
 use crate::error::*;
-use crate::layout::{self, FontProperties, Layer, LayerKind, StackingContext, Stroke, TextSpan};
+use crate::href::{is_href, set_href};
+use crate::layout::{
+    self, FontProperties, Layer, LayerKind, StackingContext, Stroke, TextPathData, TextSpan,
+};
 use crate::length::*;
 use crate::node::{CascadedValues, Node, NodeBorrow};
 use crate::paint_server::PaintSource;
 use crate::parsers::{CommaSeparatedList, Parse, ParseValue};
+use crate::path_arc_length::ArcLengthParameterizer;
 use crate::properties::{
     ComputedValues, Direction, DominantBaseline, FontStretch, FontStyle, FontVariant, FontWeight,
     PaintOrder, TextAnchor, TextRendering, UnicodeBidi, WritingMode, XmlLang, XmlSpace,
@@ -23,7 +27,7 @@ use crate::properties::{
 use crate::rect::Rect;
 use crate::rsvg_log;
 use crate::session::Session;
-use crate::space::{NormalizeDefault, XmlSpaceNormalize, xml_space_normalize};
+use crate::space::{xml_space_normalize, NormalizeDefault, XmlSpaceNormalize};
 use crate::xml::Attributes;
 
 /// The state of a text layout operation.
@@ -83,6 +87,9 @@ struct Span {
     dy: f64,
     _depth: usize,
     link_target: Option<String>,
+    /// If this span is inside a `<textPath>`, this holds the `<textPath>` node
+    /// so that the path reference can be resolved later.
+    text_path_node: Option<Node>,
 }
 
 struct MeasuredSpan {
@@ -93,6 +100,7 @@ struct MeasuredSpan {
     dx: f64,
     dy: f64,
     link_target: Option<String>,
+    text_path_node: Option<Node>,
 }
 
 struct PositionedSpan {
@@ -101,6 +109,7 @@ struct PositionedSpan {
     rendered_position: (f64, f64),
     next_span_position: (f64, f64),
     link_target: Option<String>,
+    text_path_node: Option<Node>,
 }
 
 /// A laid-out and resolved text span.
@@ -122,6 +131,8 @@ struct LayoutSpan {
     text_rendering: TextRendering,
     link_target: Option<String>,
     values: Rc<ComputedValues>,
+    /// If `Some`, this span should be rendered along the given path.
+    text_path: Option<TextPathData>,
 }
 
 impl Chunk {
@@ -239,6 +250,7 @@ impl PositionedChunk {
                 rendered_position,
                 next_span_position: (x, y),
                 link_target: mspan.link_target.clone(),
+                text_path_node: mspan.text_path_node.clone(),
             };
 
             positioned.push(positioned_span);
@@ -398,6 +410,7 @@ impl Span {
             dy,
             _depth: depth,
             link_target,
+            text_path_node: None,
         }
     }
 }
@@ -453,6 +466,7 @@ impl MeasuredSpan {
                 dx: span.dx,
                 dy: span.dy,
                 link_target: span.link_target.clone(),
+                text_path_node: span.text_path_node.clone(),
             })
         } else {
             None
@@ -542,6 +556,23 @@ impl PositionedSpan {
         let paint_order = self.values.paint_order();
         let text_rendering = self.values.text_rendering();
 
+        // If this span is inside a <textPath>, resolve the path reference and
+        // build the arc-length parameterizer.
+        let text_path = self.text_path_node.as_ref().and_then(|tp_node| {
+            let tp_elem = tp_node.borrow_element();
+            if let ElementData::TextPath(ref text_path_elt) = tp_elem.element_data {
+                let tp_params = NormalizeParams::new(&self.values, &layout_context.viewport);
+                text_path_elt
+                    .resolve_path(acquired_nodes, &tp_params, &layout_context.session)
+                    .map(|(param, start_offset)| TextPathData {
+                        parameterizer: param,
+                        start_offset,
+                    })
+            } else {
+                None
+            }
+        });
+
         LayoutSpan {
             layout,
             gravity,
@@ -556,6 +587,7 @@ impl PositionedSpan {
             text_rendering,
             values: self.values.clone(),
             link_target: self.link_target.clone(),
+            text_path,
         }
     }
 }
@@ -642,6 +674,38 @@ fn children_to_chunks(
                         depth + 1,
                         layout_context,
                     );
+                }
+
+                ElementData::TextPath(ref text_path) => {
+                    let cascaded = CascadedValues::clone_with_node(cascaded, &child);
+                    // Record how many spans exist in the last chunk before we add more.
+                    let span_count_before = chunks.last().map(|c| c.spans.len()).unwrap_or(0);
+                    let chunk_count_before = chunks.len();
+
+                    text_path.to_chunks(
+                        &child,
+                        acquired_nodes,
+                        &cascaded,
+                        layout_context,
+                        chunks,
+                        dx,
+                        dy,
+                        depth + 1,
+                    );
+
+                    // Tag all newly-added spans with the textPath node so the
+                    // renderer can resolve the path reference later.
+                    let tp_node = child.clone();
+                    for chunk_idx in chunk_count_before.saturating_sub(1)..chunks.len() {
+                        let start_span = if chunk_idx + 1 == chunk_count_before {
+                            span_count_before
+                        } else {
+                            0
+                        };
+                        for span in &mut chunks[chunk_idx].spans[start_span..] {
+                            span.text_path_node = Some(tp_node.clone());
+                        }
+                    }
                 }
 
                 _ => (),
@@ -949,6 +1013,7 @@ impl ElementTrait for Text {
                     fill_paint,
                     text_rendering: span.text_rendering,
                     link_target: span.link_target,
+                    text_path: span.text_path,
                 };
 
                 text_spans.push(text_span);
@@ -1120,6 +1185,133 @@ impl ElementTrait for TSpan {
                 }
                 expanded_name!("", "dy") => {
                     parse_list_and_extract_first(&mut self.dy, attr, value, session)
+                }
+                _ => (),
+            }
+        }
+    }
+}
+
+/// The `<textPath>` element renders text glyphs along an SVG path.
+///
+/// SVG2: <https://www.w3.org/TR/SVG2/text.html#TextPathElement>
+#[derive(Default)]
+pub struct TextPath {
+    /// Reference to the path element (via `href` or `xlink:href`).
+    link: Option<NodeId>,
+    /// Where along the path text begins, as an absolute length in user units.
+    /// Parsed from the `startOffset` attribute (length or percentage of path length).
+    /// We store a raw `Length<Horizontal>` and resolve it later against the path length.
+    start_offset: Length<Horizontal>,
+}
+
+impl TextPath {
+    /// Resolves the referenced path element and builds its arc-length parameterizer.
+    ///
+    /// Returns `None` if the reference is missing, unresolvable, or the referenced
+    /// element has no usable path data.
+    #[allow(dead_code)]
+    fn resolve_path(
+        &self,
+        acquired_nodes: &mut AcquiredNodes<'_>,
+        params: &NormalizeParams,
+        session: &Session,
+    ) -> Option<(ArcLengthParameterizer, f64)> {
+        let link = self.link.as_ref()?;
+
+        let acquired = match acquired_nodes.acquire(link) {
+            Ok(a) => a,
+            Err(e) => {
+                rsvg_log!(session, "textPath: could not acquire \"{}\": {}", link, e);
+                return None;
+            }
+        };
+
+        let node = acquired.get();
+        let elem = node.borrow_element();
+
+        // The referenced element must be a <path>, <line>, <polyline>, or <polygon>.
+        let svg_path: Rc<crate::path_builder::Path> = match &elem.element_data {
+            ElementData::Path(p) => p.normalized_path(params),
+            ElementData::Line(l) => l.normalized_path(params),
+            ElementData::Polyline(pl) => pl.normalized_path(params),
+            ElementData::Polygon(pg) => pg.normalized_path(params),
+            _ => {
+                rsvg_log!(
+                    session,
+                    "textPath: referenced element \"{}\" is not a path shape",
+                    link,
+                );
+                return None;
+            }
+        };
+
+        if svg_path.is_empty() {
+            return None;
+        }
+
+        let param = ArcLengthParameterizer::from_path(&svg_path);
+        let total_len = param.total_length();
+
+        // `startOffset` can be a length (user units) or a percentage of the path length.
+        let start_offset = match self.start_offset.unit {
+            LengthUnit::Percent => total_len * self.start_offset.length / 100.0,
+            _ => self.start_offset.to_user(params),
+        };
+
+        Some((param, start_offset))
+    }
+
+    /// Collects the text content of this `<textPath>` into chunks, then tags the resulting
+    /// spans with path-following information.
+    fn to_chunks(
+        &self,
+        node: &Node,
+        acquired_nodes: &mut AcquiredNodes<'_>,
+        cascaded: &CascadedValues<'_>,
+        layout_context: &LayoutContext,
+        chunks: &mut Vec<Chunk>,
+        dx: f64,
+        dy: f64,
+        depth: usize,
+    ) {
+        let values = cascaded.get();
+        if !values.is_displayed() {
+            return;
+        }
+
+        // Delegate to the same child-collection mechanism as TSpan, which handles
+        // nested tspan/chars/etc.
+        let tspan = TSpan::default();
+        tspan.to_chunks(
+            node,
+            acquired_nodes,
+            cascaded,
+            layout_context,
+            chunks,
+            dx,
+            dy,
+            depth,
+            None,
+        );
+    }
+}
+
+impl ElementTrait for TextPath {
+    fn set_attributes(&mut self, attrs: &Attributes, session: &Session) {
+        for (attr, value) in attrs.iter() {
+            match attr.expanded() {
+                ref a if is_href(a) => {
+                    let mut href = None;
+                    set_attribute(
+                        &mut href,
+                        NodeId::parse(value).map(Some).attribute(attr.clone()),
+                        session,
+                    );
+                    set_href(a, &mut self.link, href);
+                }
+                expanded_name!("", "startOffset") => {
+                    set_attribute(&mut self.start_offset, attr.parse(value), session)
                 }
                 _ => (),
             }

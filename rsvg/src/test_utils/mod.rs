@@ -8,8 +8,8 @@ use std::env;
 use std::sync::Once;
 
 use crate::{
-    CairoRenderer, Loader, LoadingError, RenderingError, SvgHandle,
     surface_utils::shared_surface::{SharedImageSurface, SurfaceType},
+    CairoRenderer, Loader, LoadingError, RenderingError, SvgHandle,
 };
 
 pub fn load_svg(input: &'static [u8]) -> Result<SvgHandle, LoadingError> {
@@ -44,7 +44,7 @@ pub fn render_document<F: FnOnce(&cairo::Context)>(
 }
 
 #[cfg(all(
-    all(not(target_os = "macos"), not(target_os = "windows")),
+    not(target_os = "windows"),
     system_deps_have_fontconfig,
     system_deps_have_pangoft2
 ))]
@@ -118,7 +118,7 @@ mod pango_ft2 {
 }
 
 #[cfg(all(
-    all(not(target_os = "macos"), not(target_os = "windows")),
+    not(target_os = "windows"),
     system_deps_have_fontconfig,
     system_deps_have_pangoft2
 ))]
@@ -129,7 +129,7 @@ pub fn setup_font_map() {
 }
 
 #[cfg(any(
-    any(target_os = "macos", target_os = "windows"),
+    target_os = "windows",
     not(system_deps_have_fontconfig),
     not(system_deps_have_pangoft2)
 ))]

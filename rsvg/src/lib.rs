@@ -187,6 +187,8 @@ mod parsers;
 mod path_builder;
 mod path_parser;
 mod pattern;
+mod font_map;
+mod path_arc_length;
 mod properties;
 mod property_defs;
 mod property_macros;
@@ -256,6 +258,7 @@ pub mod rsvg_convert_only {
     pub use crate::dpi::Dpi;
     pub use crate::drawing_ctx::set_source_color_on_cairo;
     pub use crate::error::ParseError;
+    pub use crate::font_map::{FontMapSetupError, setup_font_map};
     pub use crate::length::{
         CssLength, Horizontal, Length, Normalize, NormalizeParams, Signed, ULength, Unsigned,
         Validate, Vertical,

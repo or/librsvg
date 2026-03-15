@@ -1,7 +1,7 @@
 use float_cmp::approx_eq;
 use rsvg::{CairoRenderer, Loader};
 
-use rsvg::test_utils::setup_font_map;
+use rsvg::test_utils::{render_document, setup_font_map};
 use rsvg::{test_compare_render_output, test_svg_reference};
 
 // From https://www.w3.org/Style/CSS/Test/Fonts/Ahem/
@@ -129,3 +129,87 @@ fn test_text_layer_geometry() {
         );
     }
 }
+
+// textPath on a horizontal line: text should appear at the same position as
+// ordinary text rendered at the same coordinates.
+//
+// The Ahem font has square glyphs: ascent=0.8*size, descent=0.2*size.
+// For font-size=50, each glyph is 50x50px, ascent=40, descent=10.
+// The path starts at (50, 50) and goes right.  With startOffset=0, the text
+// baseline is at y=50 and the glyphs fill x=50..300, y=10..60 for 5 chars.
+//
+// We compare against a rectangle of the same dimensions.
+test_compare_render_output!(
+    textpath_on_horizontal_line,
+    400,
+    100,
+    br##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="400" height="100">
+  <defs>
+    <path id="hline" d="M 50,50 L 400,50"/>
+  </defs>
+  <text style="font: 50px Ahem;" fill="black">
+    <textPath xlink:href="#hline">abcde</textPath>
+  </text>
+</svg>"##,
+    br##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100">
+  <!-- 5 Ahem glyphs, each 50px wide, baseline at y=50, top at y=10 -->
+  <rect x="50" y="10" width="250" height="50" fill="black"/>
+</svg>"##,
+);
+
+// textPath: a <textPath> referencing a nonexistent path should render nothing,
+// not crash.
+#[test]
+fn textpath_missing_ref_renders_nothing() {
+    setup_font_map();
+
+    let svg = rsvg::test_utils::load_svg(
+        br##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="200" height="200">
+  <text style="font: 20px Ahem;" fill="black">
+    <textPath xlink:href="#doesnotexist">hello</textPath>
+  </text>
+</svg>"##,
+    )
+    .unwrap();
+
+    // Should render without panicking; result doesn't need to match anything.
+    render_document(
+        &svg,
+        rsvg::test_utils::SurfaceSize(200, 200),
+        |_| {},
+        cairo::Rectangle::new(0.0, 0.0, 200.0, 200.0),
+    )
+    .unwrap();
+}
+
+// textPath: glyphs beyond the end of the path should not be rendered.
+// Here the path is only 100px long but we try to render 300px worth of text.
+// Only the first two characters (100px) should appear.
+test_compare_render_output!(
+    textpath_clips_at_path_end,
+    300,
+    100,
+    br##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="300" height="100">
+  <defs>
+    <path id="short" d="M 50,50 L 150,50"/>
+  </defs>
+  <text style="font: 50px Ahem;" fill="black">
+    <textPath xlink:href="#short">abcdef</textPath>
+  </text>
+</svg>"##,
+    br##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100">
+  <!-- Only the first 2 glyphs fit in 100px; ascent=40, descent=10 -->
+  <rect x="50" y="10" width="100" height="50" fill="black"/>
+</svg>"##,
+);
